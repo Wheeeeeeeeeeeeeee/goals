@@ -431,7 +431,7 @@ function Goals() {
             <p className="gd-hint">Your older list, kept separate like on the original site.</p>
         </section>}
         <section>
-            <div className="gd-card"><button type="button" className="gd-signout" onClick={() => sb.auth.signOut()}>Sign out</button></div>
+            <div className="gd-card"><button type="button" className="gd-signout" onClick={() => sb.auth.signOut({ scope: 'local' })}>Sign out</button></div>
         </section>
     </main>;
 
