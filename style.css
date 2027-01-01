@@ -179,3 +179,24 @@ html, body { -webkit-text-size-adjust: 100%; }
 .gd-app .gd-count-row button:disabled{opacity:.35}
 .gd-app .gd-mark{color:var(--gd-blue);min-height:36px}
 .gd-app .gd-goal .gd-delete{display:block;width:100%;border-top:1px solid var(--gd-line)}
+
+/* Multi-step builder */
+.gd-app .gd-build ol{list-style:none;margin:0;padding:0}
+.gd-build li{margin-top:10px;padding:4px 10px 10px;border-radius:12px;background:var(--gd-fill)}
+.gd-build-top{display:flex;align-items:center;gap:8px}
+.gd-app .gd-build-top .gd-dot{background:var(--gd-blue);color:#fff;width:24px;height:24px;font-size:13px}
+.gd-app .gd-build input{min-width:0;border:0;outline:none;background:none;color:inherit;font:inherit;font-size:16px}
+.gd-app .gd-build .gd-build-name{flex:1;min-height:44px;font-weight:600}
+.gd-app .gd-build-top button{display:grid;place-items:center;flex:none;width:34px;height:44px;color:var(--gd-sub)}
+.gd-build-top svg,.gd-build-add svg{width:16px;height:16px}
+.gd-build-more{display:flex;gap:8px;padding-left:32px}
+.gd-build-more{align-items:flex-start}
+.gd-app .gd-build textarea{flex:1;min-width:0;min-height:36px;margin:0;padding:8px 10px;border-radius:8px;background:var(--gd-card);resize:none;line-height:1.3}
+.gd-app .gd-build-more .gd-build-need{min-height:36px;padding:4px 8px;border-radius:8px;background:var(--gd-card)}
+
+.gd-app .gd-build-more .gd-build-need{flex:none;width:72px;text-align:center}
+.gd-app .gd-build-add{display:flex;align-items:center;gap:6px;min-height:44px;color:var(--gd-blue);font-weight:600}
+.gd-build .gd-hint{margin:0 0 10px}
+.gd-fields select{max-width:65%;min-height:44px;border:0;background:none;color:var(--gd-sub);text-align:right}
+.gd-app .gd-goal .gd-edit{display:block;width:100%;min-height:44px;border-top:1px solid var(--gd-line);color:var(--gd-blue)}
+.gd-goal.gd-form .gd-primary{margin-top:6px}

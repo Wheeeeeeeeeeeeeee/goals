@@ -64,6 +64,17 @@ const TIERS = {
         { name: 'Reach Tier 4', pay: '$800 per project, 40 to 60 hours', need: 10, have: 0, unit: 'Tier 3 projects rated 9.5+', info: 'The max tier. Get 10 Tier 3 projects rated 9.5 or higher, plus a project manager badge and a project manager recommendation.' },
     ] as Step[],
 };
+type Draft = { key: number; name: string; info: string; need: string; from?: number };
+let draftKey = 0;
+const blank = (): Draft => ({ key: ++draftKey, name: '', info: '', need: '' });
+const toDraft = (s: Step, from: number): Draft => ({ key: ++draftKey, name: s.name, info: s.info || '', need: s.need ? String(s.need) : '', from });
+function toStep(d: Draft, old?: Step): Step {
+    const s: Step = { ...old, name: d.name.trim(), info: d.info.trim() || undefined };
+    const need = Number(d.need) || 0;
+    if (need) { s.need = need; s.have = Math.min(old?.have || 0, need); }
+    else { delete s.need; delete s.have; delete s.unit; }
+    return s;
+}
 const share = (s: Step) => s.done ? 1 : s.need ? Math.min(1, (s.have || 0) / s.need) : 0;
 
 function Icon({ d }: { d: string }) {
@@ -145,7 +156,9 @@ function Goals() {
     const [checking, setChecking] = useState<string[]>([]);
     const [adding, setAdding] = useState(false);
     const [multi, setMulti] = useState(false);
-    const [stepText, setStepText] = useState('');
+    const [drafts, setDrafts] = useState<Draft[]>(() => [blank(), blank()]);
+    const focusStep = useRef<number | null>(null);
+    const [editing, setEditing] = useState<{ id: string; title: string; drafts: Draft[] } | null>(null);
     const [goalOpen, setGoalOpen] = useState<string | null>(null);
     const [stepOpen, setStepOpen] = useState<string | null>(null);
     const [title, setTitle] = useState('');
@@ -362,6 +375,11 @@ function Goals() {
         type('n' + t.id, () => patchRow(t.id, {}, { notes }));
     }
 
+    function move(t: Task, category: string) {
+        localRow(t.id, {}, { category });
+        save(async () => { await patchRow(t.id, {}, { category }); });
+    }
+
     function rename(t: Task, name: string) {
         localRow(t.id, { title: name });
         if (name.trim()) type('t' + t.id, () => patchRow(t.id, { title: name.trim() }));
@@ -384,16 +402,50 @@ function Goals() {
         </>;
     }
 
+    // Builder for a multi-step goal: one card per step, in order.
+    const unnamed = (list: Draft[]) => list.some(d => !d.name.trim() && (d.info.trim() || d.need));
+    const complete = (list: Draft[]) => !unnamed(list) && list.some(d => d.name.trim());
+
+    function stepBuilder(drafts: Draft[], setDrafts: (change: (all: Draft[]) => Draft[]) => void) {
+        const editDraft = (key: number, c: Partial<Draft>) => setDrafts(all => all.map(d => d.key === key ? { ...d, ...c } : d));
+        function addStep(after = drafts.length - 1) {
+            const next = blank();
+            focusStep.current = next.key;
+            setDrafts(all => [...all.slice(0, after + 1), next, ...all.slice(after + 1)]);
+        }
+        const moveUp = (i: number) => setDrafts(all => { const next = [...all]; [next[i - 1], next[i]] = [next[i], next[i - 1]]; return next; });
+        return <div className="gd-build">
+            <ol>
+                {drafts.map((d, i) => <li key={d.key}>
+                    <div className="gd-build-top">
+                        <span className="gd-dot">{i + 1}</span>
+                        <input className="gd-build-name" value={d.name} placeholder={'Step ' + (i + 1)} aria-label={'Step ' + (i + 1) + ' name'} enterKeyHint="next"
+                            ref={el => { if (el && focusStep.current === d.key) { focusStep.current = null; el.focus(); } }}
+                            onChange={e => editDraft(d.key, { name: e.target.value })} onKeyDown={e => { if (e.key === 'Enter') { e.preventDefault(); addStep(i); } }} />
+                        {i > 0 && <button type="button" aria-label={'Move step ' + (i + 1) + ' up'} onClick={() => moveUp(i)}><Icon d="M12 19V5 M6 11l6-6 6 6" /></button>}
+                        {drafts.length > 1 && <button type="button" aria-label={'Remove step ' + (i + 1)} onClick={() => setDrafts(all => all.filter(x => x.key !== d.key))}><Icon d="M6 6l12 12 M18 6L6 18" /></button>}
+                    </div>
+                    <div className="gd-build-more">
+                        <textarea value={d.info} rows={1} ref={el => { if (el) { el.style.height = 'auto'; el.style.height = el.scrollHeight + 'px'; } }} placeholder="Details (optional)" aria-label={'Step ' + (i + 1) + ' details'} onChange={e => editDraft(d.key, { info: e.target.value })} />
+                        <input className="gd-build-need" value={d.need} placeholder="Count" inputMode="numeric" aria-label={'Step ' + (i + 1) + ' count, optional'} onChange={e => editDraft(d.key, { need: e.target.value.replace(/\D/g, '').slice(0, 3) })} />
+                    </div>
+                </li>)}
+            </ol>
+            <button type="button" className="gd-build-add" onClick={() => addStep()}><Icon d="M12 5v14 M5 12h14" /> Add step</button>
+            <p className="gd-hint">Count is for steps you do more than once, like 3 credits.</p>
+        </div>;
+    }
+
     const adding_ = useRef(false);
     function add() {
         if (!title.trim() || adding_.current) return;
-        const steps: Step[] = stepText.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const at = l.indexOf(':'); return at > 0 ? { name: l.slice(0, at).trim(), info: l.slice(at + 1).trim() } : { name: l }; });
-        if (multi && !steps.length) return;
+        const steps = drafts.filter(d => d.name.trim()).map(d => toStep(d));
+        if (multi && (!steps.length || unnamed(drafts))) return;
         adding_.current = true;
         if (multi) {
             save(async () => {
                 putRow(await insertRow({ title: title.trim(), category: 'reminder', status: 'open', xp: 0, todo_meta: { version: 2, kind: 'multistep', steps } }));
-                setTitle(''); setStepText(''); setMulti(false); showForm(false);
+                setTitle(''); setDrafts([blank(), blank()]); setMulti(false); showForm(false);
             }).then(() => { adding_.current = false; });
             return;
         }
@@ -413,6 +465,21 @@ function Goals() {
     }
     const change = (r: Row, i: number, c: Partial<Step>) => setSteps(r, (metaOf(r).steps as Step[]).map((s, n) => n === i ? { ...s, ...c } : s));
 
+    function startEdit(r: Row) {
+        setEditing({ id: r.id, title: r.title, drafts: (metaOf(r).steps as Step[]).map(toDraft) });
+    }
+    const editSteps = (change: (all: Draft[]) => Draft[]) => setEditing(e => e && { ...e, drafts: change(e.drafts) });
+    function saveEdit(r: Row) {
+        if (!editing || !editing.title.trim() || !complete(editing.drafts)) return;
+        const old: Step[] = metaOf(r).steps || [];
+        const steps = editing.drafts.filter(d => d.name.trim()).map(d => toStep(d, d.from === undefined ? undefined : old[d.from]));
+        const finished = steps.every(s => s.done);
+        const columns = { title: editing.title.trim(), status: finished ? 'done' : 'open', completed_at: finished ? r.completed_at || new Date().toISOString() : null };
+        localRow(r.id, columns, { steps });
+        save(async () => { await patchRow(r.id, columns, { steps }); });
+        setEditing(null); setStepOpen(null);
+    }
+
     function removeGoal(r: Row) {
         setAsk({ title: 'Delete Goal?', message: r.title, run: () => {
             setRows(all => all && all.filter(x => x.id !== r.id));
@@ -427,6 +494,12 @@ function Goals() {
         const now = steps[at];
         const shown = goalOpen === r.id;
         const count = (s: Step) => s.need ? `${s.have || 0} of ${s.need} ${s.unit || ''}` : '';
+        if (editing?.id === r.id) return <div key={r.id} className="gd-card gd-goal gd-form">
+            <input value={editing.title} placeholder="Goal name" aria-label="Goal name" onChange={e => { const title = e.target.value; setEditing(x => x && { ...x, title }); }} />
+            {stepBuilder(editing.drafts, editSteps)}
+            <button type="button" className="gd-primary" disabled={!editing.title.trim() || !complete(editing.drafts)} onClick={() => saveEdit(r)}>Save changes</button>
+            <button type="button" className="gd-cancel" onClick={() => setEditing(null)}>Cancel</button>
+        </div>;
         return <div key={r.id} className="gd-card gd-goal">
             <button type="button" className="gd-goal-top" aria-expanded={shown} onClick={() => { setGoalOpen(shown ? null : r.id); setStepOpen(shown || at < 0 ? null : r.id + at); }}>
                 <span className="gd-goal-badge">Multi-step</span>
@@ -458,6 +531,7 @@ function Goals() {
                         </div>}
                     </li>; })}
                 </ol>
+                <button type="button" className="gd-edit" onClick={() => startEdit(r)}>Edit goal</button>
                 <button type="button" className="gd-delete" onClick={() => removeGoal(r)}>Delete goal</button>
             </div></div>}
         </div>;
@@ -486,6 +560,7 @@ function Goals() {
                     {(open === t.id || shutting === t.id) && <div className={open === t.id ? 'gd-expand' : 'gd-expand is-closing'}><div><div className="gd-detail">
                         <div className="gd-fields">
                             <input className="gd-rename" aria-label="Task name" value={t.title} onChange={e => rename(t, e.target.value)} />
+                            {t.cat !== 'Homework' && <label><span>List</span><select value={t.cat} onChange={e => move(t, e.target.value)}>{(PICKABLE.includes(t.cat) ? PICKABLE : [t.cat, ...PICKABLE]).map(c => <option key={c}>{c}</option>)}</select></label>}
                             {dateRows(t.date, v => schedule(t, v, t.time), t.id)}
                             {!!t.date && <label><span>Time</span><input type="time" className="gd-date" aria-label="Due time" defaultValue={t.time} onChange={e => schedule(t, t.date, e.target.value)} /></label>}
                             <textarea aria-label="Notes" placeholder="Notes" rows={3} value={t.notes} onChange={e => setNotes(t, e.target.value)} />
@@ -561,15 +636,15 @@ function Goals() {
         {!rows && !problem && <p className="gd-summary">Loading…</p>}
 
         {adding && <div className={closing ? 'gd-expand is-closing' : 'gd-expand'}><div><div className="gd-card gd-form">
-            <input autoFocus value={title} placeholder="New task" aria-label="Task name" onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+            <input autoFocus value={title} placeholder={multi ? 'Goal name' : 'New task'} aria-label={multi ? 'Goal name' : 'Task name'} onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key !== 'Enter') return; if (multi) (e.currentTarget.parentElement?.querySelector('.gd-build-name') as HTMLInputElement | null)?.focus(); else add(); }} />
             <label><span>Multi-step goal</span><input type="checkbox" role="switch" className="gd-switch" checked={multi} onChange={e => setMulti(e.target.checked)} /></label>
-            {multi ? <textarea aria-label="Steps" placeholder={'Steps, one per line\nAdd info after a colon'} rows={5} value={stepText} onChange={e => setStepText(e.target.value)} /> : <>
+            {multi ? stepBuilder(drafts, setDrafts) : <>
             <label><span>List</span><select value={cat} onChange={e => setCat(e.target.value)}>{PICKABLE.map(c => <option key={c}>{c}</option>)}</select></label>
             {dateRows(date, setDate, 'new')}
             <textarea aria-label="Notes" placeholder="Notes" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} />
             <label><span>Urgent</span><input type="checkbox" role="switch" className="gd-switch" checked={urgent} onChange={e => setUrgent(e.target.checked)} /></label>
             </>}
-            <button type="button" className="gd-primary" disabled={!title.trim() || (multi && !stepText.trim())} onClick={add}>{multi ? 'Add goal' : 'Add task'}</button>
+            <button type="button" className="gd-primary" disabled={!title.trim() || (multi && !complete(drafts))} onClick={add}>{multi ? 'Add goal' : 'Add task'}</button>
         </div></div></div>}
 
         {rows && <div className={'gd-view gd-from-' + dir} key={tab + (list || '')}>
@@ -637,4 +712,5 @@ function Goals() {
 
     </main>;
 }
+
 
