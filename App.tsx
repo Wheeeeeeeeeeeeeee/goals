@@ -52,6 +52,20 @@ const CUSTOM = ['#34c759', '#5856d6', '#ff3b30', '#32ade6', '#ffb000', '#a2845e'
 const tint = (c: string) => ({ '--c': c }) as React.CSSProperties;
 type Ask = { title: string; message: string; run: () => void };
 
+// Multi-step goals: one saved row holding its steps in order.
+type Step = { name: string; info?: string; pay?: string; need?: number; have?: number; unit?: string; done?: boolean };
+const SEED = 'shamrck-tiers';
+const TIERS = {
+    title: 'Get to Tier 4',
+    about: 'Shamrck has four tiers and Tier 4 is the max. You are starting from Tier 1 ($20 per project, 2 to 4 hours).',
+    steps: [
+        { name: 'Reach Tier 2', pay: '$80 per project, 5 to 8 hours', need: 3, have: 0, unit: 'credits', info: 'A Tier 1 project rated 9.5 or higher is 1 credit. Every 5 AI Challenge points is also 1 credit, up to 2, so you need at least one 9.5+ project. AI Challenges start Monday, Jan 4, and a parent has to agree first at shamrck.com/parents.' },
+        { name: 'Reach Tier 3', pay: '$400 per project, 20 to 30 hours', need: 5, have: 0, unit: 'Tier 2 projects rated 9.5+', info: 'Get 5 Tier 2 projects rated 9.5 or higher. You also need a badge awarded by a project manager.' },
+        { name: 'Reach Tier 4', pay: '$800 per project, 40 to 60 hours', need: 10, have: 0, unit: 'Tier 3 projects rated 9.5+', info: 'The max tier. Get 10 Tier 3 projects rated 9.5 or higher, plus a project manager badge and a project manager recommendation.' },
+    ] as Step[],
+};
+const share = (s: Step) => s.done ? 1 : s.need ? Math.min(1, (s.have || 0) / s.need) : 0;
+
 function Icon({ d }: { d: string }) {
     return <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg>;
 }
@@ -130,6 +144,10 @@ function Goals() {
     const rowTimer = useRef(0);
     const [checking, setChecking] = useState<string[]>([]);
     const [adding, setAdding] = useState(false);
+    const [multi, setMulti] = useState(false);
+    const [stepText, setStepText] = useState('');
+    const [goalOpen, setGoalOpen] = useState<string | null>(null);
+    const [stepOpen, setStepOpen] = useState<string | null>(null);
     const [title, setTitle] = useState('');
     const [cat, setCat] = useState(INBOX);
     const [date, setDate] = useState(() => shift(0));
@@ -180,8 +198,24 @@ function Goals() {
 
     useEffect(() => { document.documentElement.dataset.gdTheme = prefs.theme.toLowerCase(); const dark = prefs.theme === 'Dark' || (prefs.theme === 'Auto' && matchMedia('(prefers-color-scheme: dark)').matches); document.querySelector('meta[name=theme-color]')?.setAttribute('content', dark ? '#000000' : '#f2f2f7'); }, [prefs.theme]);
 
+    // Adds the Shamrck tier goal once. The flag keeps it from coming back after a delete.
+    const seeding = useRef(false);
+    async function seed(all: Row[]) {
+        const pref = all.find(r => metaOf(r).version === 2 && metaOf(r).kind === 'preferences');
+        if (seeding.current || (pref && metaOf(pref).seededTiers)) return all;
+        seeding.current = true;
+        try {
+            let next = all;
+            if (!all.some(r => metaOf(r).seed === SEED)) {
+                next = [...next, await insertRow({ title: TIERS.title, category: 'reminder', status: 'open', xp: 0, todo_meta: { version: 2, kind: 'multistep', seed: SEED, about: TIERS.about, steps: TIERS.steps } })];
+            }
+            const flag = pref ? await patchRow(pref.id, {}, { seededTiers: true }) : await insertRow({ title: 'To-do preferences', category: 'reminder', xp: 0, status: 'open', todo_meta: { version: 2, kind: 'preferences', seededTiers: true } });
+            return [...next.filter(r => r.id !== flag.id), flag];
+        } finally { seeding.current = false; }
+    }
+
     async function refresh() {
-        try { setRows(await loadRows()); setProblem(''); }
+        try { const all = await loadRows(); setRows(all); setProblem(''); setRows(await seed(all)); }
         catch (e) { setProblem('Could not load your tasks: ' + (e as Error).message); }
     }
     useEffect(() => {
@@ -223,6 +257,9 @@ function Goals() {
     const done = tasks.filter(t => t.done).sort((a, b) => (b.completedAt || '').localeCompare(a.completedAt || ''));
     const prefRow = (rows || []).find(r => metaOf(r).version === 2 && metaOf(r).kind === 'preferences');
     const mine: { name: string; icon: string }[] = prefRow ? metaOf(prefRow).lists || [] : [];
+    const goals = (rows || []).filter(r => metaOf(r).version === 2 && metaOf(r).kind === 'multistep');
+    const liveGoals = goals.filter(r => r.status !== 'done');
+    const doneGoals = goals.filter(r => r.status === 'done');
     const previous = (rows || []).filter(r => !metaOf(r).version && !r.category.startsWith('sidequest') && !(r.category === 'homework' && r.status !== 'done'));
 
     function toggle(t: Task) {
@@ -350,13 +387,80 @@ function Goals() {
     const adding_ = useRef(false);
     function add() {
         if (!title.trim() || adding_.current) return;
+        const steps: Step[] = stepText.split('\n').map(l => l.trim()).filter(Boolean).map(l => { const at = l.indexOf(':'); return at > 0 ? { name: l.slice(0, at).trim(), info: l.slice(at + 1).trim() } : { name: l }; });
+        if (multi && !steps.length) return;
         adding_.current = true;
+        if (multi) {
+            save(async () => {
+                putRow(await insertRow({ title: title.trim(), category: 'reminder', status: 'open', xp: 0, todo_meta: { version: 2, kind: 'multistep', steps } }));
+                setTitle(''); setStepText(''); setMulti(false); showForm(false);
+            }).then(() => { adding_.current = false; });
+            return;
+        }
         const xp = prefRow ? metaOf(prefRow).defaults?.[cat] : undefined;
         const order = Math.max(0, ...taskRows.map(r => metaOf(r).order || 0)) + 1;
         save(async () => {
             putRow(await insertRow({ title: title.trim(), category: 'reminder', status: 'open', xp: xp ?? 0, todo_meta: { version: 2, kind: 'task', category: cat, subcategory: '', holiday: '', mediaType: '', notes: note.trim(), links: [], order, xp_pending: xp === undefined, urgent, dueDate: valid(date) ? date : '', dueTime: '' } }));
             setTitle(''); setNote(''); setDate(shift(0)); setUrgent(false); showForm(false);
         }).then(() => { adding_.current = false; });
+    }
+
+    function setSteps(r: Row, steps: Step[]) {
+        const finished = steps.every(s => s.done);
+        const columns = { status: finished ? 'done' : 'open', completed_at: finished ? r.completed_at || new Date().toISOString() : null };
+        localRow(r.id, columns, { steps });
+        save(async () => { await patchRow(r.id, columns, { steps }); });
+    }
+    const change = (r: Row, i: number, c: Partial<Step>) => setSteps(r, (metaOf(r).steps as Step[]).map((s, n) => n === i ? { ...s, ...c } : s));
+
+    function removeGoal(r: Row) {
+        setAsk({ title: 'Delete Goal?', message: r.title, run: () => {
+            setRows(all => all && all.filter(x => x.id !== r.id));
+            save(() => deleteRow(r.id));
+        } });
+    }
+
+    // On Today the current step is the headline. Elsewhere the long-run goal is.
+    function goalCard(r: Row, today: boolean) {
+        const steps: Step[] = metaOf(r).steps || [];
+        const at = steps.findIndex(s => !s.done);
+        const now = steps[at];
+        const shown = goalOpen === r.id;
+        const count = (s: Step) => s.need ? `${s.have || 0} of ${s.need} ${s.unit || ''}` : '';
+        return <div key={r.id} className="gd-card gd-goal">
+            <button type="button" className="gd-goal-top" aria-expanded={shown} onClick={() => { setGoalOpen(shown ? null : r.id); setStepOpen(shown || at < 0 ? null : r.id + at); }}>
+                <span className="gd-goal-badge">Multi-step</span>
+                <span className="gd-goal-title">{today && now ? now.name : r.title}</span>
+                {now && <span className="gd-meta">{today ? 'Long run: ' + r.title : 'Now: ' + now.name}</span>}
+                <span className="gd-bar" role="img" aria-label={`${steps.filter(s => s.done).length} of ${steps.length} steps done`}>
+                    {steps.map((s, i) => <span key={i}><i style={{ width: share(s) * 100 + '%' }} /></span>)}
+                </span>
+                <span className="gd-meta gd-goal-foot"><span>{now ? [`Step ${at + 1} of ${steps.length}`, count(now)].filter(Boolean).join(' · ') : 'All steps done'}</span><span>{shown ? 'Hide steps' : 'See steps'}</span></span>
+            </button>
+            {shown && <div className="gd-expand"><div>
+                {metaOf(r).about && <p className="gd-goal-about">{metaOf(r).about}</p>}
+                <ol className="gd-steps">
+                    {steps.map((s, i) => { const key = r.id + i; const on = stepOpen === key; return <li key={i} className={s.done ? 'is-done' : i === at ? 'is-now' : ''}>
+                        <button type="button" className="gd-step" aria-expanded={on} onClick={() => setStepOpen(on ? null : key)}>
+                            <span className="gd-dot">{s.done ? '✓' : i + 1}</span>
+                            <span className="gd-step-name">{s.name}<span className="gd-meta">{s.done ? 'Done' : i === at ? 'Current step' : 'Later'}</span></span>
+                            <span className="gd-chev"><Icon d={on ? 'M5 9l7 7 7-7' : 'M9 5l7 7-7 7'} /></span>
+                        </button>
+                        {on && <div className="gd-step-info">
+                            {s.pay && <p><b>Pays:</b> {s.pay}</p>}
+                            {s.info && <p>{s.info}</p>}
+                            {!!s.need && <div className="gd-count-row">
+                                <span>{count(s)}</span>
+                                <button type="button" aria-label={'One less for ' + s.name} disabled={!s.have} onClick={() => change(r, i, { have: (s.have || 0) - 1 })}>−</button>
+                                <button type="button" aria-label={'One more for ' + s.name} disabled={(s.have || 0) >= s.need} onClick={() => change(r, i, { have: (s.have || 0) + 1 })}>+</button>
+                            </div>}
+                            <button type="button" className="gd-mark" onClick={() => change(r, i, { done: !s.done })}>{s.done ? 'Mark not done' : 'Mark step done'}</button>
+                        </div>}
+                    </li>; })}
+                </ol>
+                <button type="button" className="gd-delete" onClick={() => removeGoal(r)}>Delete goal</button>
+            </div></div>}
+        </div>;
     }
 
     function card(items: Task[], showCat: boolean, empty = 'Nothing here.') {
@@ -458,16 +562,20 @@ function Goals() {
 
         {adding && <div className={closing ? 'gd-expand is-closing' : 'gd-expand'}><div><div className="gd-card gd-form">
             <input autoFocus value={title} placeholder="New task" aria-label="Task name" onChange={e => setTitle(e.target.value)} onKeyDown={e => { if (e.key === 'Enter') add(); }} />
+            <label><span>Multi-step goal</span><input type="checkbox" role="switch" className="gd-switch" checked={multi} onChange={e => setMulti(e.target.checked)} /></label>
+            {multi ? <textarea aria-label="Steps" placeholder={'Steps, one per line\nAdd info after a colon'} rows={5} value={stepText} onChange={e => setStepText(e.target.value)} /> : <>
             <label><span>List</span><select value={cat} onChange={e => setCat(e.target.value)}>{PICKABLE.map(c => <option key={c}>{c}</option>)}</select></label>
             {dateRows(date, setDate, 'new')}
             <textarea aria-label="Notes" placeholder="Notes" rows={2} maxLength={500} value={note} onChange={e => setNote(e.target.value)} />
             <label><span>Urgent</span><input type="checkbox" role="switch" className="gd-switch" checked={urgent} onChange={e => setUrgent(e.target.checked)} /></label>
-            <button type="button" className="gd-primary" disabled={!title.trim()} onClick={add}>Add task</button>
+            </>}
+            <button type="button" className="gd-primary" disabled={!title.trim() || (multi && !stepText.trim())} onClick={add}>{multi ? 'Add goal' : 'Add task'}</button>
         </div></div></div>}
 
         {rows && <div className={'gd-view gd-from-' + dir} key={tab + (list || '')}>
         {tab === 'Today' && <>
             {prefs.counts && <p className="gd-summary">{todayItems.length ? `${todayItems.length} left today` : 'All done for today'}</p>}
+            {liveGoals.map(r => goalCard(r, true))}
             {card(todayItems, true, 'Nothing due today.')}
             {prefs.comingUp && section('Coming up', todo.filter(t => dateOf(t) > shift(0)).sort(byDate), true, 'Nothing scheduled.')}
         </>}
@@ -475,6 +583,7 @@ function Goals() {
         {tab === 'All' && <>
             {searchBox}
             {prefs.counts && <p className="gd-summary">{found(todo).length} open</p>}
+            {liveGoals.filter(r => r.title.toLowerCase().includes(query.trim().toLowerCase())).map(r => goalCard(r, false))}
             {CATS.filter(c => found(todo).some(t => t.cat === c)).map(c => section(c, found(todo).filter(t => t.cat === c), false, undefined, colorFor(c)))}
         </>}
 
@@ -511,6 +620,7 @@ function Goals() {
         {tab === 'Done' && <>
             {searchBox}
             {prefs.counts && <p className="gd-summary">{found(done).length} completed</p>}
+            {doneGoals.map(r => goalCard(r, false))}
             {card(found(done), true, 'Checked-off tasks show up here.')}
         </>}
 
@@ -527,3 +637,4 @@ function Goals() {
 
     </main>;
 }
+
