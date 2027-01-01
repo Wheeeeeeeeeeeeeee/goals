@@ -574,8 +574,8 @@ function Goals() {
 
         {rows && <div className={'gd-view gd-from-' + dir} key={tab + (list || '')}>
         {tab === 'Today' && <>
-            {prefs.counts && <p className="gd-summary">{todayItems.length ? `${todayItems.length} left today` : 'All done for today'}</p>}
             {liveGoals.map(r => goalCard(r, true))}
+            {prefs.counts && <p className="gd-summary">{todayItems.length ? `${todayItems.length} left today` : 'All done for today'}</p>}
             {card(todayItems, true, 'Nothing due today.')}
             {prefs.comingUp && section('Coming up', todo.filter(t => dateOf(t) > shift(0)).sort(byDate), true, 'Nothing scheduled.')}
         </>}
